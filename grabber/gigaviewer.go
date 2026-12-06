@@ -158,6 +158,29 @@ func (g *Gigaviewer) LinkedID() string {
 	return gigaviewerEpisodeID(g.pastedURL().Path)
 }
 
+// SeriesURL returns the same URL for every episode in the loaded series.
+func (g *Gigaviewer) SeriesURL() string {
+	if g.seriesID == "" {
+		return g.URL
+	}
+	return g.BaseUrl() + "/rss/series/" + g.seriesID
+}
+
+// MatchesSeriesURL recognizes older history entries keyed by a listed episode.
+func (g *Gigaviewer) MatchesSeriesURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Host, g.pastedURL().Host) || !g.feedLoaded {
+		return false
+	}
+	if id := submatch(gigaviewerFeedRe, u.Path, 1); id != "" {
+		return id == g.seriesID
+	}
+	id := gigaviewerEpisodeID(u.Path)
+	return id != "" && slices.ContainsFunc(g.chapters, func(f Filterable) bool {
+		return f.(*GigaviewerChapter).ID == id
+	})
+}
+
 // Test returns true if the URL is on one of the GigaViewer hosts (host check, no
 // fetch). The NewGigaviewerByMarkup instance also fetches an episode or feed URL
 // on another host, once, and checks its markup.

@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/elboletaire/manga-downloader/http"
 )
@@ -16,7 +18,8 @@ const comicWalkerDomain = "comic-walker.com"
 
 var (
 	// comicWalkerWorkRe is the work code in a series or episode URL: "KC_000061_S"
-	comicWalkerWorkRe = regexp.MustCompile(`/detail/([^/?#]+)`)
+	comicWalkerWorkRe    = regexp.MustCompile(`/detail/([^/?#]+)`)
+	comicWalkerEpisodeRe = regexp.MustCompile(`^/detail/[^/]+/episodes/([^/]+)/?$`)
 	// comicWalkerPartRe is the 前編, 中編 or 後編 that a split episode's number ends with
 	comicWalkerPartRe = regexp.MustCompile(`^(?:前編|中編|後編)`)
 	// comicWalkerChapterRe is the "Chapter1" some English titles start with
@@ -46,6 +49,7 @@ func NewComicWalker(g *Grabber) *ComicWalker {
 // ComicWalkerChapter is an episode of KadoComi, identified by its episode ID
 type ComicWalkerChapter struct {
 	Chapter
+	code string
 }
 
 // comicWalkerWork is the work JSON: its title, the first and latest episodes and
@@ -72,6 +76,7 @@ type comicWalkerEpisodes struct {
 // open for free right now.
 type comicWalkerEpisode struct {
 	ID        string `json:"id"`
+	Code      string `json:"code"`
 	Title     string `json:"title"`
 	Type      string `json:"type"`
 	ServiceID string `json:"serviceId"`
@@ -101,6 +106,40 @@ func (c *ComicWalker) workCode() (string, error) {
 	return m[1], nil
 }
 
+// SeriesURL returns the work page, independent of the episode or edition.
+func (c *ComicWalker) SeriesURL() string {
+	code, err := c.workCode()
+	if err != nil {
+		return c.URL
+	}
+	return c.BaseUrl() + "/detail/" + code
+}
+
+// MatchesSeriesURL recognizes older history entries keyed by an episode URL.
+func (c *ComicWalker) MatchesSeriesURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Host, c.pastedURL().Host) {
+		return false
+	}
+	code, err := c.workCode()
+	return err == nil && submatch(comicWalkerWorkRe, u.Path, 1) == code
+}
+
+// LinkedID maps the public episode code to the exact ID returned by the listing.
+func (c *ComicWalker) LinkedID() string {
+	code := submatch(comicWalkerEpisodeRe, c.pastedURL().Path, 1)
+	if code == "" {
+		return ""
+	}
+	if id := listedID(c.chapters, func(f Filterable) bool {
+		chapter := f.(*ComicWalkerChapter)
+		return chapter.ID == code || chapter.code == code
+	}); id != "" {
+		return id
+	}
+	return code
+}
+
 // fetchWork reads the work's title and episodes once. An episode can be
 // reached from its own URL, so the work comes from the URL's path.
 func (c *ComicWalker) fetchWork() error {
@@ -123,14 +162,19 @@ func (c *ComicWalker) fetchWork() error {
 		return err
 	}
 
-	// the serial episodes come first; a work with none lists its episodes under
-	// its volumes, numbered by the volume's title or its place in the list
+	// Preserve the serial listing and include a volume episode when its URL
+	// specifically requests that edition. A comics-only work lists all volumes.
 	episodes := append(work.FirstEpisodes.Result, work.LatestEpisodes.Result...)
+	comicsOnly := len(episodes) == 0
+	requested := submatch(comicWalkerEpisodeRe, c.pastedURL().Path, 1)
 	volumes := map[string]int{}
 	places := map[string]int{}
-	if len(episodes) == 0 {
+	if comicsOnly || requested != "" {
 		for i, comic := range work.Comics.Result {
 			for j, e := range comic.Episodes {
+				if !comicsOnly && e.ID != requested && e.Code != requested {
+					continue
+				}
 				episodes = append(episodes, e)
 				volumes[e.ID] = comicWalkerVolume(comic.Title, i+1)
 				places[e.ID] = j + 1
@@ -152,7 +196,7 @@ func (c *ComicWalker) fetchWork() error {
 		if number == 0 && places[e.ID] > 0 {
 			number = float64(places[e.ID])
 		}
-		chapters = append(chapters, &ComicWalkerChapter{Chapter{
+		chapters = append(chapters, &ComicWalkerChapter{Chapter: Chapter{
 			Title:    title,
 			Number:   number,
 			ID:       e.ID,
@@ -160,7 +204,7 @@ func (c *ComicWalker) fetchWork() error {
 			Locked:   !e.IsActive,
 			Language: "ja",
 			Label:    Label{Style: LabelNumbered, Part: part},
-		}})
+		}, code: e.Code})
 	}
 
 	c.title = cleanTitle(work.Work.Title)

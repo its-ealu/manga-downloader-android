@@ -97,6 +97,41 @@ func TestGigaviewerSeriesIdentifier(t *testing.T) {
 	}
 }
 
+func TestGigaviewerHistoryUsesSeriesURL(t *testing.T) {
+	const id = "17107419589536330341"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/episode/1", "/episode/2":
+			fmt.Fprint(w, gigaviewerEpisodePage(id, true, "null"))
+		case "/rss/series/" + id:
+			if r.URL.Query().Get("free_only") == "1" {
+				fmt.Fprint(w, gigaviewerFreeFeedFixture)
+			} else {
+				fmt.Fprint(w, gigaviewerFeedFixture)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	for _, path := range []string{"/episode/1", "/episode/2"} {
+		g := NewGigaviewer(&Grabber{URL: srv.URL + path, Settings: &Settings{}})
+		if _, errs := g.FetchChapters(); len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		if got, want := g.SeriesURL(), srv.URL+"/rss/series/"+id; got != want {
+			t.Errorf("SeriesURL for %s = %q, want %q", path, got, want)
+		}
+		if !g.MatchesSeriesURL(srv.URL + "/episode/2?from=history") {
+			t.Error("did not match another episode from the same series")
+		}
+		if g.MatchesSeriesURL("https://comic-days.com/episode/2") || g.MatchesSeriesURL(srv.URL+"/episode/999") {
+			t.Error("matched an episode outside the series")
+		}
+	}
+}
+
 func TestGigaviewerSeries(t *testing.T) {
 	cases := map[string]string{
 		"少年ジャンプ＋（夫婦と16歳）": "夫婦と16歳",

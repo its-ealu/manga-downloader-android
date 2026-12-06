@@ -52,6 +52,23 @@ func TestComicWalkerTest(t *testing.T) {
 	}
 }
 
+func TestComicWalkerLinkRoundTrip(t *testing.T) {
+	const origin = "https://comic-walker.com"
+	const series = "/detail/KC_006821_S"
+	const serial = series + "/episodes/KC_0068210000200011_E"
+	const comic = series + "/episodes/KC_0068210000200012_E"
+	const api = "/api/contents/details/work?workCode=KC_006821_S"
+	linkRoundTrip(t, func(g *Grabber) Site { return NewComicWalker(g) }, map[string]string{
+		origin + api:                         "comicwalker/work.json",
+		"https://www.comic-walker.com" + api: "comicwalker/work.json",
+	}, []linkCase{
+		{link: origin + series},
+		{link: origin + serial, wantID: "01984f19-f7d5-7f4e-8d6d-0dadb4ed74ef"},
+		{link: origin + comic + "?episodeType=comics", wantID: "019c78da-3cd4-7138-bdd4-c88fc038f5b2"},
+		{link: "https://www.comic-walker.com" + comic + "/?episodeType=comics#reader", wantID: "019c78da-3cd4-7138-bdd4-c88fc038f5b2"},
+	})
+}
+
 func TestComicWalkerTitle(t *testing.T) {
 	tests := []struct {
 		raw    string
@@ -203,7 +220,7 @@ func TestComicWalkerFetchChapter(t *testing.T) {
 
 	g := NewComicWalker(&Grabber{URL: srv.URL + "/detail/KC_000061_S", Settings: &Settings{}})
 
-	chapter, err := g.FetchChapter(&ComicWalkerChapter{Chapter{Title: "第1話", Number: 1, ID: "e1"}})
+	chapter, err := g.FetchChapter(&ComicWalkerChapter{Chapter: Chapter{Title: "第1話", Number: 1, ID: "e1"}})
 	if err != nil {
 		t.Fatalf("FetchChapter(e1) error: %v", err)
 	}
@@ -214,7 +231,7 @@ func TestComicWalkerFetchChapter(t *testing.T) {
 		t.Errorf("chapter = id %q pages %d, want e1 and 2", chapter.ID, chapter.PagesCount)
 	}
 
-	if _, err := g.FetchChapter(&ComicWalkerChapter{Chapter{Title: "第2話", Number: 2, ID: "e2"}}); err == nil {
+	if _, err := g.FetchChapter(&ComicWalkerChapter{Chapter: Chapter{Title: "第2話", Number: 2, ID: "e2"}}); err == nil {
 		t.Error("FetchChapter(e2) succeeded for an episode with no pages, want an error")
 	}
 }

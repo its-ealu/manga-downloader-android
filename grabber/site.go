@@ -336,6 +336,9 @@ func (g Grabber) BaseUrl() string {
 	return u.Scheme + "://" + u.Host
 }
 
+// SeriesURL returns the index URL after the adapter resolves a chapter link.
+func (g Grabber) SeriesURL() string { return g.URL }
+
 // GetPreferredLanguage returns the preferred language for the site
 func (g Grabber) GetPreferredLanguage() string {
 	return g.Settings.Language

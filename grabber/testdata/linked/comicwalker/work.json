@@ -1,0 +1,34 @@
+{
+  "work": {
+    "title": "家を追放された魔法薬師は、薬獣や妖精に囲まれて秘密の薬草園で第二の人生を謳歌する"
+  },
+  "firstEpisodes": {
+    "result": [
+      {
+        "id": "01984f19-f7d5-7f4e-8d6d-0dadb4ed74ef",
+        "code": "KC_0068210000200011_E",
+        "title": "第1話",
+        "type": "normal",
+        "serviceId": "web",
+        "isActive": true
+      }
+    ]
+  },
+  "comics": {
+    "result": [
+      {
+        "title": "家を追放された魔法薬師は、薬獣や妖精に囲まれて秘密の薬草園で第二の人生を謳歌する 1",
+        "episodes": [
+          {
+            "id": "019c78da-3cd4-7138-bdd4-c88fc038f5b2",
+            "code": "KC_0068210000200012_E",
+            "title": "第1話",
+            "type": "normal",
+            "serviceId": "web_trial",
+            "isActive": true
+          }
+        ]
+      }
+    ]
+  }
+}
