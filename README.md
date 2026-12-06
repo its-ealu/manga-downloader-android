@@ -1,3 +1,22 @@
+# Manga Downloader для Android
+
+Скачивает главы манги по ссылке и сохраняет их в CBZ или ZIP. Интерфейс написан на Kotlin и Jetpack Compose, загрузка работает через Go-движок исходного проекта.
+
+**[Скачать APK](https://github.com/its-ealu/manga-downloader-android/releases/download/v0.1.0-alpha.1/manga-downloader-android-v0.1.0-alpha.1.apk)** · [Релиз и контрольная сумма](https://github.com/its-ealu/manga-downloader-android/releases/tag/v0.1.0-alpha.1) · [Сборка из исходников](android/README.md)
+
+- Открывайте ссылки из буфера обмена или через меню «Поделиться».
+- Находите главу по номеру, возвращайтесь к недавним сериям и открывайте следующую доступную главу.
+- Сохраняйте исходные изображения или преобразуйте их в PNG внутри архива.
+
+Для установки нужен Android 7.0 или новее. APK поддерживает устройства ARM64 и эмуляторы x86-64. Это предварительная сборка с отладочной подписью.
+
+<img src="android/screenshots/chapters.png" width="300" alt="Выбор главы и кнопки экспорта CBZ и PNG в Android-приложении">
+
+Порт основан на [Manga Downloader от elboletaire](https://github.com/elboletaire/manga-downloader) и распространяется по [AGPL‑3.0](LICENSE).
+
+<details>
+<summary>Документация исходного проекта для ПК и командной строки</summary>
+
 <div align="center">
 
 <picture>
@@ -22,10 +41,6 @@ Manga Downloader downloads manga chapters from MangaDex and more than 500 other 
 packs them into CBZ, CBR, EPUB or PDF files, ready to read on your e-reader or in
 your favorite comic app. It comes as a **desktop app** for Windows, macOS and
 Linux, and as a **command line tool** for scripts, servers and Docker.
-
-**Android port.** This branch adds a native Kotlin and Jetpack Compose app
-that uses the original Go downloader. See the [Android guide](android/README.md)
-for build and usage instructions.
 
 <div align="center">
 
@@ -1057,3 +1072,5 @@ Everyone taking part in the project is expected to follow its
 [homebrew]: https://brew.sh
 [issues]: https://github.com/elboletaire/manga-downloader/issues
 [docker hub]: https://hub.docker.com/r/elboletaire/manga-downloader
+
+</details>
