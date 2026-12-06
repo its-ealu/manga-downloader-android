@@ -47,4 +47,27 @@
     <string name="next_chapter">Next: %1$s</string>
     <string name="open_archive">Open</string>
     <string name="no_archive_viewer">No app could open this archive.</string>
+    <string name="select_chapters">Select chapters</string>
+    <string name="stop_selecting">Done selecting</string>
+    <string name="select_range">Select range</string>
+    <string name="range_example">Chapter range (e.g. 12–20)</string>
+    <string name="range_error">Enter a range with available chapters.</string>
+    <string name="apply_range">Select</string>
+    <string name="series_folder">Folder for this series</string>
+    <string name="folder_set">Archives save directly to the chosen folder.</string>
+    <string name="folder_unset">Choose a folder to save future chapters there.</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="change_folder">Change folder</string>
+    <string name="forget_folder">Forget folder</string>
+    <string name="folder_permission_error">Android did not grant access to this folder. Choose a different folder.</string>
+    <string name="folder_save_error">Could not save to this folder. Save the archive manually, then check the folder in export settings.</string>
+    <string name="batch_progress">Chapter %1$d of %2$d · %3$s</string>
+    <plurals name="download_chapters">
+        <item quantity="one">Download %d chapter</item>
+        <item quantity="other">Download %d chapters</item>
+    </plurals>
+    <plurals name="archives_saved">
+        <item quantity="one">%d archive saved</item>
+        <item quantity="other">%d archives saved</item>
+    </plurals>
 </resources>

@@ -1,11 +1,14 @@
 # Manga Downloader для Android
 
+Русский · [English](README.en.md)
+
 Скачивает главы манги по ссылке и сохраняет их в CBZ или ZIP. Интерфейс написан на Kotlin и Jetpack Compose, загрузка работает через Go-движок исходного проекта.
 
-**[Скачать APK](https://github.com/its-ealu/manga-downloader-android/releases/download/v0.1.0-alpha.1/manga-downloader-android-v0.1.0-alpha.1.apk)** · [Релиз и контрольная сумма](https://github.com/its-ealu/manga-downloader-android/releases/tag/v0.1.0-alpha.1) · [Сборка из исходников](android/README.md)
+**[Скачать APK](https://github.com/its-ealu/manga-downloader-android/releases/download/v0.2.0-alpha.1/manga-downloader-android-v0.2.0-alpha.1.apk)** · [Релиз и контрольная сумма](https://github.com/its-ealu/manga-downloader-android/releases/tag/v0.2.0-alpha.1) · [Сборка из исходников](android/README.md)
 
 - Открывайте ссылки из буфера обмена или через меню «Поделиться».
 - Находите главу по номеру, возвращайтесь к недавним сериям и открывайте следующую доступную главу.
+- Отмечайте несколько глав вручную или по диапазону номеров. Выберите папку для серии, чтобы сохранять в неё отдельные архивы.
 - Сохраняйте исходные изображения или преобразуйте их в PNG внутри архива.
 
 Для установки нужен Android 7.0 или новее. APK поддерживает устройства ARM64 и эмуляторы x86-64. Это предварительная сборка с отладочной подписью.

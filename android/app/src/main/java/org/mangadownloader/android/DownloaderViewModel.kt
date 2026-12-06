@@ -2,7 +2,9 @@ package org.mangadownloader.android
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -39,7 +41,13 @@ internal data class Series(
     val linkIssue: String,
 )
 
-internal data class DownloadProgress(val phase: String, val completed: Int = 0, val total: Int = 0)
+internal data class DownloadProgress(
+    val phase: String,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val chapter: Int = 1,
+    val chapters: Int = 1,
+)
 
 internal data class SavedArchive(val name: String, val uri: Uri)
 
@@ -56,12 +64,16 @@ internal data class DownloaderState(
     val url: String = "",
     val series: Series? = null,
     val selected: Int? = null,
+    val multiSelect: Boolean = false,
+    val selectedChapters: Set<Int> = emptySet(),
+    val folder: Uri? = null,
     val listing: Boolean = false,
     val progress: DownloadProgress? = null,
     val cancelling: Boolean = false,
     val archive: File? = null,
     val saving: Boolean = false,
     val saved: SavedArchive? = null,
+    val savedCount: Int = 0,
     val wasCancelled: Boolean = false,
     val error: String? = null,
     val format: ArchiveFormat = ArchiveFormat.CBZ,
@@ -80,6 +92,7 @@ internal class DownloaderViewModel(
     private val cacheDir = application.cacheDir
     private val resolver = application.contentResolver
     private val preferences = application.getSharedPreferences("export", Context.MODE_PRIVATE)
+    private val folders = application.getSharedPreferences("seriesFolders", Context.MODE_PRIVATE)
     private val recents = RecentSeriesStore(application.getSharedPreferences("history", Context.MODE_PRIVATE))
     private val currentState = MutableStateFlow(
         DownloaderState(
@@ -161,7 +174,11 @@ internal class DownloaderViewModel(
 
         listing = null
         currentState.update {
-            it.copy(series = null, selected = null, nextChapter = null, listing = true, saved = null, wasCancelled = false, error = null)
+            it.copy(
+                series = null, selected = null, selectedChapters = emptySet(), multiSelect = false,
+                folder = null, nextChapter = null, listing = true, saved = null, savedCount = 0,
+                wasCancelled = false, error = null,
+            )
         }
         viewModelScope.launch {
             try {
@@ -177,7 +194,10 @@ internal class DownloaderViewModel(
                 val selected = if (resume) next?.id ?: series.linked.takeIf { it >= 0 }
                 else series.linked.takeIf { it >= 0 }
                 currentState.update {
-                    it.copy(series = series, selected = selected, nextChapter = next, listing = false, recents = history)
+                    it.copy(
+                        series = series, selected = selected, nextChapter = next, listing = false,
+                        recents = history, folder = folders.getString(series.url, null)?.let(Uri::parse),
+                    )
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -189,66 +209,173 @@ internal class DownloaderViewModel(
     }
 
     fun selectChapter(id: Int) {
-        currentState.update { it.copy(selected = id, saved = null, wasCancelled = false, error = null) }
+        currentState.update {
+            if (it.busy || it.archive != null || it.series?.chapters?.none { chapter -> chapter.id == id && !chapter.locked } != false) {
+                return@update it
+            }
+            val selection = if (id in it.selectedChapters) it.selectedChapters - id else it.selectedChapters + id
+            if (it.multiSelect) it.copy(selectedChapters = selection, saved = null, savedCount = 0, wasCancelled = false, error = null)
+            else it.copy(selected = id, saved = null, savedCount = 0, wasCancelled = false, error = null)
+        }
     }
 
-    fun downloadChapter() {
+    fun setMultiSelect(enabled: Boolean, id: Int? = currentState.value.selected) {
+        currentState.update {
+            if (it.busy || it.archive != null) it
+            else it.copy(
+                multiSelect = enabled, selectedChapters = if (enabled) setOfNotNull(id) else emptySet(),
+                saved = null, savedCount = 0, wasCancelled = false, error = null,
+            )
+        }
+    }
+
+    fun selectRange(start: Double, end: Double): Boolean {
+        val current = currentState.value
+        if (current.busy || current.archive != null || !current.multiSelect) return false
+        val ids = current.series?.chapters.orEmpty()
+            .filter { !it.locked && it.number != null && it.number in start..end }
+            .map { it.id }
+        if (ids.isEmpty()) return false
+        currentState.update { it.copy(selectedChapters = it.selectedChapters + ids) }
+        return true
+    }
+
+    fun setFolder(seriesUrl: String?, uri: Uri?): Boolean {
+        val current = currentState.value
+        if (seriesUrl == null || current.series?.url != seriesUrl || current.busy || current.archive != null) return false
+        if (uri != null) {
+            try {
+                resolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (_: SecurityException) {
+                currentState.update { it.copy(error = getApplication<Application>().getString(R.string.folder_permission_error)) }
+                return false
+            }
+        }
+        folders.edit().putString(seriesUrl, uri?.toString()).apply()
+        val previous = current.folder
+        if (previous != null && previous != uri && previous.toString() !in folders.all.values) {
+            runCatching {
+                resolver.releasePersistableUriPermission(
+                    previous, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        currentState.update { it.copy(folder = uri, error = null) }
+        return true
+    }
+
+    fun downloadChapters() {
         val current = currentState.value
         val source = listing ?: return
-        val id = current.selected ?: return
         val series = current.series ?: return
-        val chapter = series.chapters.firstOrNull { it.id == id } ?: return
-        if (current.busy || current.archive != null) return
+        val selection = if (current.multiSelect) current.selectedChapters else setOfNotNull(current.selected)
+        val chapters = series.chapters.filter { !it.locked && it.id in selection }
+        if (current.busy || current.archive != null || chapters.isEmpty()) return
+        if (chapters.size > 1 && current.folder == null) return
 
-        val attempt = try {
-            source.newDownload(id, current.format.extension, current.png)
-        } catch (error: Exception) {
-            currentState.update { it.copy(error = error.message ?: error.toString()) }
-            return
-        }
-        download = attempt
         currentState.update {
-            it.copy(progress = DownloadProgress("fetching"), saved = null, wasCancelled = false, error = null)
+            it.copy(progress = DownloadProgress("fetching", chapters = chapters.size), saved = null, savedCount = 0,
+                wasCancelled = false, error = null)
         }
         viewModelScope.launch {
             try {
-                val file = withContext(Dispatchers.IO) {
-                    File(attempt.run(cacheDir.absolutePath, object : Progress {
-                        override fun update(phase: String, completed: Int, total: Int) {
-                            currentState.update { it.copy(progress = DownloadProgress(phase, completed, total)) }
-                        }
-                    }))
-                }
-                if (currentState.value.cancelling) {
+                for ((index, chapter) in chapters.withIndex()) {
+                    if (currentState.value.cancelling) break
+                    val progress = DownloadProgress("fetching", chapter = index + 1, chapters = chapters.size)
+                    val attempt = source.newDownload(chapter.id, current.format.extension, current.png)
+                    download = attempt
+                    currentState.update { it.copy(progress = progress) }
+                    val file = withContext(Dispatchers.IO) {
+                        File(attempt.run(cacheDir.absolutePath, object : Progress {
+                            override fun update(phase: String, completed: Int, total: Int) {
+                                currentState.update {
+                                    it.copy(progress = progress.copy(phase = phase, completed = completed, total = total))
+                                }
+                            }
+                        }))
+                    }
+                    download = null
+                    if (currentState.value.cancelling) {
+                        removeArchive(file)
+                        break
+                    }
+                    val recent = RecentSeries(series.url, series.title, chapter.label, chapter.number, chapter.language, chapter.group)
+                    val folder = current.folder
+                    if (folder == null) {
+                        keepArchive(file, recent, chapter.id)
+                        break
+                    }
+                    currentState.update { it.copy(progress = progress.copy(phase = "saving")) }
+                    val uri = try {
+                        withContext(Dispatchers.IO) { saveToFolder(folder, file, current.format) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        keepArchive(file, recent, chapter.id)
+                        throw IOException(getApplication<Application>().getString(R.string.folder_save_error), error)
+                    }
                     removeArchive(file)
-                    currentState.update { it.copy(wasCancelled = true) }
-                } else {
-                    savedState["archive"] = file.absolutePath
-                    savedState["archiveChapter"] = RecentSeries(
-                        series.url, series.title, chapter.label, chapter.number, chapter.language, chapter.group,
-                    )
-                        .toJson().toString()
-                    currentState.update { it.copy(archive = file) }
+                    recordSave(file, uri, recent, chapter.id)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 currentState.update {
-                    if (it.cancelling) it.copy(wasCancelled = true)
+                    if (it.cancelling && it.archive == null) it
                     else it.copy(error = error.message ?: error.toString())
                 }
             } finally {
                 download = null
-                currentState.update { it.copy(progress = null, cancelling = false) }
+                currentState.update { it.copy(progress = null, wasCancelled = it.cancelling, cancelling = false) }
             }
             loadSharedLink()
         }
     }
 
+    private fun saveToFolder(folder: Uri, file: File, format: ArchiveFormat): Uri {
+        val directory = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+        val uri = DocumentsContract.createDocument(resolver, directory, format.mimeType, file.name)
+            ?: throw IOException("Could not create an archive")
+        try {
+            copyArchive(file, uri)
+        } catch (error: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            throw error
+        }
+        return uri
+    }
+
+    private fun copyArchive(file: File, uri: Uri) {
+        val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Could not open the selected file")
+        output.use { destination -> file.inputStream().use { it.copyTo(destination) } }
+    }
+
+    private fun keepArchive(file: File, chapter: RecentSeries, id: Int) {
+        savedState["archive"] = file.absolutePath
+        savedState["archiveChapter"] = chapter.toJson().toString()
+        savedState["archiveChapterId"] = id
+        currentState.update { it.copy(archive = file) }
+    }
+
+    private fun recordSave(file: File, uri: Uri, chapter: RecentSeries?, id: Int?) {
+        val history = chapter?.let(recents::remember)
+        currentState.update {
+            val selection = if (id != null) it.selectedChapters - id else it.selectedChapters
+            it.copy(
+                archive = null, saved = SavedArchive(file.name, uri), saving = false,
+                savedCount = it.savedCount + 1, selectedChapters = selection,
+                multiSelect = it.multiSelect && selection.isNotEmpty(),
+                recents = history ?: it.recents, nextChapter = nextAfter(it.series, chapter),
+            )
+        }
+    }
+
     fun cancelDownload() {
-        val attempt = download ?: return
+        if (currentState.value.progress == null) return
         currentState.update { it.copy(cancelling = true) }
-        attempt.cancel()
+        download?.cancel()
     }
 
     fun saveArchive(uri: Uri) {
@@ -258,23 +385,14 @@ internal class DownloaderViewModel(
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Could not open the selected file")
-                    output.use { destination -> file.inputStream().use { it.copyTo(destination) } }
+                    copyArchive(file, uri)
                     removeArchive(file)
                 }
                 savedState.remove<String>("archive")
                 val chapter = savedState.remove<String>("archiveChapter")
                     ?.let { runCatching { RecentSeries.fromJson(JSONObject(it)) }.getOrNull() }
-                val history = chapter?.let(recents::remember)
-                currentState.update {
-                    it.copy(
-                        archive = null,
-                        saved = SavedArchive(file.name, uri),
-                        saving = false,
-                        recents = history ?: it.recents,
-                        nextChapter = nextAfter(it.series, chapter),
-                    )
-                }
+                val id = savedState.remove<Int>("archiveChapterId")
+                recordSave(file, uri, chapter, id)
                 loadSharedLink()
             } catch (error: CancellationException) {
                 throw error
@@ -290,6 +408,7 @@ internal class DownloaderViewModel(
         removeArchive(file)
         savedState.remove<String>("archive")
         savedState.remove<String>("archiveChapter")
+        savedState.remove<Int>("archiveChapterId")
         currentState.update { it.copy(archive = null, error = null) }
         loadSharedLink()
     }

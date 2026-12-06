@@ -7,12 +7,14 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,13 +35,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -83,10 +87,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -146,8 +152,12 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
     val titleBarHeight = maxOf(64.dp, with(LocalDensity.current) { titleStyle.lineHeight.toDp() * 2 })
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showRecent by rememberSaveable { mutableStateOf(false) }
+    var showRange by rememberSaveable { mutableStateOf(false) }
+    var folderSeries by rememberSaveable { mutableStateOf<String?>(null) }
+    var startAfterFolder by rememberSaveable { mutableStateOf(false) }
     var editLink by rememberSaveable { mutableStateOf(false) }
     val series = state.series
+    val canSelectMultiple = remember(series) { series?.chapters?.count { !it.locked }?.let { it > 1 } == true }
     var chapterQuery by rememberSaveable(series?.url) { mutableStateOf("") }
     val chapters = remember(series, chapterQuery) { series?.chapters.orEmpty().matching(chapterQuery) }
     val saveCbz = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ArchiveFormat.CBZ.mimeType)) { uri ->
@@ -155,6 +165,19 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
     }
     val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ArchiveFormat.ZIP.mimeType)) { uri ->
         uri?.let(viewModel::saveArchive)
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val target = folderSeries
+        val start = startAfterFolder
+        folderSeries = null
+        startAfterFolder = false
+        if (uri != null && viewModel.setFolder(target, uri) && start) viewModel.downloadChapters()
+    }
+    val chooseFolder = { start: Boolean ->
+        focus.clearFocus()
+        folderSeries = series?.url
+        startAfterFolder = start
+        pickFolder.launch(state.folder)
     }
     val canChangeSeries = !state.busy && state.archive == null
     val load = {
@@ -176,6 +199,9 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
     }
     LaunchedEffect(state.listing) {
         if (state.listing) editLink = false
+    }
+    BackHandler(state.multiSelect && canChangeSeries && !editLink && !showRecent && !showExport) {
+        viewModel.setMultiSelect(false)
     }
 
     Scaffold(
@@ -216,7 +242,12 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
                         DownloadActions(
                             state,
                             viewModel,
-                            selectionVisible = chapters.any { it.id == state.selected },
+                            selectionVisible = chapters.any { it.id == state.selected && !it.locked },
+                            startDownload = {
+                                focus.clearFocus()
+                                if (state.selectedChapters.size > 1 && state.folder == null) chooseFolder(true)
+                                else viewModel.downloadChapters()
+                            },
                             openSaved = { archive ->
                                 if (!openArchive(context, archive)) scope.launch { snackbars.showSnackbar(noViewer) }
                             },
@@ -257,8 +288,24 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
                         Text(series.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.chapters), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { editLink = true }, enabled = canChangeSeries) {
-                                Text(stringResource(R.string.change_link))
+                            if (state.multiSelect) {
+                                TextButton(onClick = { viewModel.setMultiSelect(!state.multiSelect) }, enabled = canChangeSeries) {
+                                    Text(stringResource(R.string.stop_selecting))
+                                }
+                            } else if (canSelectMultiple) {
+                                IconButton(onClick = { viewModel.setMultiSelect(true) }, enabled = canChangeSeries) {
+                                    ActionIcon(R.drawable.ic_checklist, stringResource(R.string.select_chapters))
+                                }
+                            }
+                            if (!state.multiSelect) {
+                                TextButton(onClick = { editLink = true }, enabled = canChangeSeries) {
+                                    Text(stringResource(R.string.change_link))
+                                }
+                            }
+                        }
+                        if (state.multiSelect && series.chapters.any { !it.locked && it.number != null }) {
+                            TextButton(onClick = { focus.clearFocus(); showRange = true }, enabled = canChangeSeries) {
+                                Text(stringResource(R.string.select_range))
                             }
                         }
                         if (series.chapters.size > 1) {
@@ -303,7 +350,7 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
                                 )
                             }
                         }
-                        state.nextChapter?.let { next ->
+                        state.nextChapter?.takeUnless { state.multiSelect }?.let { next ->
                             TextButton(onClick = {
                                 focus.clearFocus()
                                 chapterQuery = ""
@@ -324,14 +371,21 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
                     }
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxWidth().weight(1f).selectableGroup(),
+                        modifier = Modifier.fillMaxWidth().weight(1f)
+                            .then(if (state.multiSelect) Modifier else Modifier.selectableGroup()),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         items(chapters, key = { it.id }) { chapter ->
-                            ChapterRow(chapter, state.selected == chapter.id, canChangeSeries) {
-                                focus.clearFocus()
-                                viewModel.selectChapter(chapter.id)
-                            }
+                            ChapterRow(
+                                chapter = chapter,
+                                selected = if (state.multiSelect) chapter.id in state.selectedChapters else state.selected == chapter.id,
+                                enabled = canChangeSeries,
+                                multiSelect = state.multiSelect,
+                                longSelect = if (canSelectMultiple) {
+                                    { focus.clearFocus(); viewModel.setMultiSelect(true, chapter.id) }
+                                } else null,
+                                select = { focus.clearFocus(); viewModel.selectChapter(chapter.id) },
+                            )
                         }
                     }
                 }
@@ -344,7 +398,17 @@ private fun DownloaderScreen(viewModel: DownloaderViewModel) {
         }
     }
     if (showExport && !state.busy && state.archive == null) {
-        ExportOptions(state.format, state.png, viewModel::setExport) { showExport = false }
+        ExportOptions(
+            state.format, state.png, viewModel::setExport,
+            folderSet = state.folder != null,
+            chooseFolder = if (series != null) {
+                { showExport = false; chooseFolder(false) }
+            } else null,
+            forgetFolder = { viewModel.setFolder(series?.url, null) },
+        ) { showExport = false }
+    }
+    if (showRange && state.multiSelect && canChangeSeries) {
+        SelectRangeDialog(viewModel::selectRange) { showRange = false }
     }
     if (showRecent) {
         RecentSeriesSheet(state.recents, canChangeSeries, close = { showRecent = false }) {
@@ -408,19 +472,38 @@ private fun LinkForm(
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapter, selected: Boolean, enabled: Boolean, select: () -> Unit) {
+private fun ChapterRow(
+    chapter: Chapter,
+    selected: Boolean,
+    enabled: Boolean,
+    multiSelect: Boolean,
+    longSelect: (() -> Unit)?,
+    select: () -> Unit,
+) {
     val selectable = enabled && !chapter.locked
     ListItem(
         headlineContent = { Text(chapter.label) },
         supportingContent = if (chapter.locked || chapter.language.isNotBlank() || chapter.group.isNotBlank()) {
             { ChapterDetails(chapter, selected) }
         } else null,
-        leadingContent = { RadioButton(selected = selected, onClick = null, enabled = selectable) },
+        leadingContent = {
+            if (multiSelect) Checkbox(checked = selected, onCheckedChange = null, enabled = selectable)
+            else RadioButton(selected = selected, onClick = null, enabled = selectable)
+        },
         colors = ListItemDefaults.colors(
             containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         ),
-        modifier = Modifier.clip(MaterialTheme.shapes.medium)
-            .selectable(selected, enabled = selectable, role = Role.RadioButton, onClick = select),
+        modifier = Modifier.clip(MaterialTheme.shapes.medium).then(
+            if (multiSelect) {
+                Modifier.toggleable(selected, enabled = selectable, role = Role.Checkbox, onValueChange = { select() })
+            } else {
+                Modifier.semantics { this.selected = selected }
+                    .combinedClickable(
+                        enabled = selectable, role = Role.RadioButton, onClick = select, onLongClick = longSelect,
+                        onLongClickLabel = stringResource(R.string.select_chapters),
+                    )
+            }
+        ),
     )
 }
 
@@ -464,6 +547,7 @@ private fun DownloadActions(
     state: DownloaderState,
     viewModel: DownloaderViewModel,
     selectionVisible: Boolean,
+    startDownload: () -> Unit,
     openSaved: (SavedArchive) -> Unit,
     editExport: () -> Unit,
     save: (String) -> Unit,
@@ -495,12 +579,17 @@ private fun DownloadActions(
             progress != null -> {
                 val message = when {
                     state.cancelling -> stringResource(R.string.cancelling)
+                    progress.phase == "saving" -> stringResource(R.string.saving, state.format.name)
                     progress.phase == "packing" -> stringResource(R.string.packing)
                     progress.phase == "converting" -> stringResource(R.string.png_progress, progress.completed, progress.total)
                     progress.total > 0 -> stringResource(R.string.pages_progress, progress.completed, progress.total)
                     else -> stringResource(R.string.fetching_pages)
                 }
-                Text(message, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (progress.chapters > 1) stringResource(R.string.batch_progress, progress.chapter, progress.chapters, message)
+                    else message,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 if (progress.total > 0 && !state.cancelling) {
                     LinearProgressIndicator(
                         progress = { (progress.completed.toFloat() / progress.total).coerceIn(0f, 1f) },
@@ -533,7 +622,9 @@ private fun DownloadActions(
                 if (saved != null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            stringResource(R.string.saved, saved.name),
+                            if (state.savedCount > 1 || state.wasCancelled) {
+                                pluralStringResource(R.plurals.archives_saved, state.savedCount, state.savedCount)
+                            } else stringResource(R.string.saved, saved.name),
                             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2,
@@ -543,7 +634,8 @@ private fun DownloadActions(
                             ActionLabel(R.drawable.ic_open_in_new, stringResource(R.string.open_archive))
                         }
                     }
-                } else if (state.wasCancelled) {
+                }
+                if (state.wasCancelled) {
                     Text(
                         stringResource(R.string.cancelled),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -560,8 +652,18 @@ private fun DownloadActions(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.export_summary, state.format.name, pages), textAlign = TextAlign.Center)
                 }
-                Button(onClick = viewModel::downloadChapter, enabled = selectionVisible, modifier = Modifier.fillMaxWidth()) {
-                    ActionLabel(R.drawable.ic_download, stringResource(R.string.download, state.format.name))
+                val count = state.selectedChapters.size
+                Button(
+                    onClick = startDownload,
+                    enabled = if (state.multiSelect) count > 0 else selectionVisible,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val label = when {
+                        count > 1 -> pluralStringResource(R.plurals.download_chapters, count, count)
+                        state.multiSelect && count == 0 -> stringResource(R.string.select_chapters)
+                        else -> stringResource(R.string.download, state.format.name)
+                    }
+                    ActionLabel(R.drawable.ic_download, label)
                 }
             }
         }
@@ -643,6 +745,9 @@ private fun ExportOptions(
     format: ArchiveFormat,
     png: Boolean,
     apply: (ArchiveFormat, Boolean) -> Unit,
+    folderSet: Boolean,
+    chooseFolder: (() -> Unit)?,
+    forgetFolder: () -> Unit,
     close: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -685,9 +790,57 @@ private fun ExportOptions(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (chooseFolder != null) {
+                Text(stringResource(R.string.series_folder), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(if (folderSet) R.string.folder_set else R.string.folder_unset),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(onClick = chooseFolder, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (folderSet) R.string.change_folder else R.string.choose_folder))
+                }
+                if (folderSet) {
+                    TextButton(onClick = forgetFolder) { Text(stringResource(R.string.forget_folder)) }
+                }
+            }
             Button(onClick = close, modifier = Modifier.align(Alignment.End)) {
                 Text(stringResource(R.string.done))
             }
         }
     }
+}
+
+@Composable
+private fun SelectRangeDialog(select: (Double, Double) -> Boolean, close: () -> Unit) {
+    var input by rememberSaveable { mutableStateOf("") }
+    var invalid by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.select_range)) },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it; invalid = false },
+                label = { Text(stringResource(R.string.range_example)) },
+                isError = invalid,
+                supportingText = if (invalid) {
+                    { Text(stringResource(R.string.range_error)) }
+                } else null,
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            Button(onClick = {
+                val parts = input.trim().split('-', '–', '—')
+                val start = parts.getOrNull(0)?.trim()?.replace(',', '.')?.toDoubleOrNull()
+                val end = parts.getOrNull(1)?.trim()?.replace(',', '.')?.toDoubleOrNull()
+                if (parts.size == 2 && start != null && end != null && start.isFinite() && end.isFinite()
+                    && start <= end && select(start, end)
+                ) close()
+                else invalid = true
+            }) { Text(stringResource(R.string.apply_range)) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
+    )
 }

@@ -47,4 +47,31 @@
     <string name="next_chapter">Дальше: %1$s</string>
     <string name="open_archive">Открыть</string>
     <string name="no_archive_viewer">На устройстве нет приложения, которое может открыть этот архив.</string>
+    <string name="select_chapters">Выбрать главы</string>
+    <string name="stop_selecting">Завершить выбор</string>
+    <string name="select_range">Выбрать диапазон</string>
+    <string name="range_example">Диапазон глав, например 12–20</string>
+    <string name="range_error">Введите диапазон, в котором есть доступные главы.</string>
+    <string name="apply_range">Выбрать</string>
+    <string name="series_folder">Папка для этой серии</string>
+    <string name="folder_set">Архивы сохраняются в выбранную папку.</string>
+    <string name="folder_unset">Выберите папку для сохранения следующих глав.</string>
+    <string name="choose_folder">Выбрать папку</string>
+    <string name="change_folder">Сменить папку</string>
+    <string name="forget_folder">Забыть папку</string>
+    <string name="folder_permission_error">Android не дал доступ к этой папке. Выберите другую папку.</string>
+    <string name="folder_save_error">Не удалось сохранить в выбранную папку. Сохраните архив вручную и проверьте папку в настройках экспорта.</string>
+    <string name="batch_progress">Глава %1$d из %2$d · %3$s</string>
+    <plurals name="download_chapters">
+        <item quantity="one">Скачать %d главу</item>
+        <item quantity="few">Скачать %d главы</item>
+        <item quantity="many">Скачать %d глав</item>
+        <item quantity="other">Скачать %d главы</item>
+    </plurals>
+    <plurals name="archives_saved">
+        <item quantity="one">Сохранён %d архив</item>
+        <item quantity="few">Сохранено %d архива</item>
+        <item quantity="many">Сохранено %d архивов</item>
+        <item quantity="other">Сохранено %d архива</item>
+    </plurals>
 </resources>
